@@ -103,6 +103,7 @@ module RuboCop
 
     def self.reset_config_cache
       @cache_root = nil
+      GitWorktree.reset!
     end
 
     attr_reader :path
@@ -190,8 +191,11 @@ module RuboCop
       stat = File.stat(file)
       return unavailable_checksum unless stat.file?
 
+      file_key = GitWorktree.canonical_file_key(file)
+      config_signature = GitWorktree.config_signature(file, config_store.for_file(file))
+
       digester = Digest::SHA1.new
-      digester.update("#{file}#{stat.mode}#{config_store.for_file(file).signature}")
+      digester.update("#{file_key}#{stat.mode}#{config_signature}")
       digester.file(file)
       digester.hexdigest
     rescue Errno::ENOENT
@@ -230,13 +234,15 @@ module RuboCop
       # don't affect caching.
       def relevant_options_digest(options)
         @relevant_options_digest ||= {}
+        canonical_options = GitWorktree.canonicalize_options(options)
         # The memo key must be a snapshot, not the live Hash: callers mutate their options
         # between runs (`--auto-gen-config` adds and removes `:only` between its phases),
         # and a stale entry keyed by the mutated object itself could be returned for options it
         # was not computed from.
-        @relevant_options_digest[options.dup] ||= begin
-          options = options.reject { |key, _| NON_CHANGING.include?(key) }
-          options.to_s.gsub(/[^a-z]+/i, '_')
+        memo_key = canonical_options.equal?(options) ? options.dup : canonical_options
+        @relevant_options_digest[memo_key] ||= begin
+          filtered = options.reject { |key, _| NON_CHANGING.include?(key) }
+          GitWorktree.canonicalize_options(filtered).to_s.gsub(/[^a-z]+/i, '_')
         end
       end
 

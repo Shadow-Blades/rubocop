@@ -107,6 +107,17 @@ module RuboCop
       @signature ||= Digest::SHA1.hexdigest(to_s)
     end
 
+    # Computes a configuration digest canonicalized for a Git worktree so
+    # worktrees of the same repository with equivalent configs share cache keys.
+    # @api private
+    def cache_signature(worktree_info = nil)
+      return signature unless worktree_info
+
+      @cache_signatures ||= {}
+      @cache_signatures[worktree_info.common_dir] ||=
+        Digest::SHA1.hexdigest(canonicalize_for_cache(@hash, worktree_info).to_s)
+    end
+
     # True if this is a config file that is shipped with RuboCop
     def internal?
       base_config_path = File.expand_path(File.join(ConfigLoader::RUBOCOP_HOME, 'config'))
@@ -498,6 +509,45 @@ module RuboCop
     def comparable_version(value)
       value = value.to_s
       Gem::Version.new(value) if value.match?(/\A\d/) && Gem::Version.correct?(value)
+    end
+
+    def canonicalize_for_cache(value, worktree_info)
+      case value
+      when Hash
+        canonicalize_hash_for_cache(value, worktree_info)
+      when Array
+        canonicalize_array_for_cache(value, worktree_info)
+      when String
+        canonicalize_string_for_cache(value, worktree_info)
+      else
+        value
+      end
+    end
+
+    def canonicalize_hash_for_cache(hash, worktree_info)
+      changed = false
+      mapped = hash.transform_values do |val|
+        canonical = canonicalize_for_cache(val, worktree_info)
+        changed ||= !canonical.equal?(val)
+        canonical
+      end
+      changed ? mapped : hash
+    end
+
+    def canonicalize_array_for_cache(array, worktree_info)
+      changed = false
+      mapped = array.map do |val|
+        canonical = canonicalize_for_cache(val, worktree_info)
+        changed ||= !canonical.equal?(val)
+        canonical
+      end
+      changed ? mapped : array
+    end
+
+    def canonicalize_string_for_cache(value, worktree_info)
+      return value unless PathUtil.absolute?(value) && worktree_info.contains?(value)
+
+      worktree_info.canonicalize(value) || value
     end
   end
 end
